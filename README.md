@@ -1,16 +1,36 @@
-# Source — Georgian Document Assistant
+# Georgian Document Assistant
 
-A Georgian-language document search application built with React and FastAPI. Search PDF and text files using keyword matching or local multilingual embeddings, inspect original passages with page references, and optionally generate cited answers through Ollama.
+Search your own Georgian PDF and text files, and see the exact passage and page each result comes from. Built with React and FastAPI. Everything runs on your computer.
 
-## Version 0.2 status
+![The app answering a question about library rules, with the matching passage and page number](docs/screenshot.png)
 
-The quantized multilingual E5-small model runs locally (384-dimensional embeddings). Download it using the setup command below. Generated answers are disabled by default and require a separately installed Ollama model. Generation integration is tested with simulated provider responses; live-model evaluation is not included.
+*Example: searching the built-in demo document for "წიგნის გატანა" (borrowing a book).*
+
+## Features
+
+- Upload a PDF or TXT file, or try the built-in example
+- Two ways to search: by exact keywords, or by meaning with a local multilingual model (E5-small)
+- Every result shows the original passage and its page number
+- Tells you plainly when nothing matches
+- Optional AI answers with source citations, through a local Ollama model (off by default)
+- 17 automated tests, run by GitHub Actions together with the frontend build
+
+## Tech stack
+
+| Part | Tools |
+|---|---|
+| Frontend | React, Vite |
+| Backend | Python, FastAPI, pypdf |
+| Search | Keyword matching, multilingual E5-small embeddings (ONNX, 384 dimensions) |
+| Tests | unittest, GitHub Actions |
 
 ## Run on Windows
 
 Requires Python 3.10+ and Node.js 20.19+.
 
 ```powershell
+git clone https://github.com/TV1LDO/georgian-document-assistant.git
+cd georgian-document-assistant
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 npm.cmd install
@@ -20,24 +40,18 @@ npm.cmd run build
 ```
 
 Open http://127.0.0.1:8000. Stop the server with Ctrl+C. No API key is needed.
-For UI development run `npm.cmd run dev` in another terminal, alongside the backend, and use the Vite URL.
 
-## როგორ მუშაობს
+`download_model.py` downloads the search model once (about 118 MB). Without it, keyword search still works.
 
-1. React აგზავნის PDF/TXT ფაილს `POST /api/documents` მისამართზე.
-2. Python კითხულობს ტექსტს გვერდების მიხედვით; სკანირებულ PDF-ს OCR ჯერ არ აქვს.
-3. ტექსტი იყოფა 60-სიტყვიან ფრაგმენტებად, 15-სიტყვიანი გადაფარვით. ფრაგმენტი გვერდის საზღვარს არ სცდება.
-4. შესაძლებელია სიტყვებით ან E5 embedding ვექტორებით ძებნა. E5 იყენებს query/passage პრეფიქსებს, masked mean pooling-ს და ნორმალიზებულ ვექტორებს. კოსინუსური მსგავსებით ბრუნდება მაქსიმუმ სამი ამონარიდი.
-5. React აჩვენებს ამონარიდს და გვერდს. დამთხვევის არქონისას სისტემა ამას პირდაპირ ამბობს.
+For frontend development, run `npm.cmd run dev` in a second terminal next to the backend and open the Vite URL.
 
-## Limits and privacy
+## How it works
 
-- Keyword mode uses exact word matching; semantic mode can retrieve paraphrases but can also return unrelated passages. Neither proves a question has an answer.
-- Semantic mode uses local E5 embeddings. Optional Ollama generation is disabled unless OLLAMA_MODEL is configured. No cloud API is configured.
-- Local prototype only. Bind to localhost; do not expose publicly. No user accounts, production isolation or hardened PDF sandbox.
-- Maximum upload 10 MB, 200 PDF pages, 1000 chunks, 10 documents. Text and vectors are in process memory. Access expires after one hour; expired entries are removed on a later upload, deletion or process restart. Restart clears all documents.
-- TXT is treated as one page. Encrypted and image-only PDFs are rejected. PDF reading order and Unicode extraction depend on the source file.
-- The stylesheet requests an optional Georgian font from Google Fonts; document content is never sent there. System fonts are the offline fallback.
+1. React sends the PDF or TXT file to `POST /api/documents`.
+2. Python reads the text page by page.
+3. The text is split into 60-word chunks that overlap by 15 words. A chunk never crosses a page boundary, so each result has one page number.
+4. The question is matched by keywords, or by comparing E5 embedding vectors with cosine similarity. At most three passages are returned.
+5. React shows each passage with its page, or says that nothing was found.
 
 ## Tests
 
@@ -45,26 +59,33 @@ For UI development run `npm.cmd run dev` in another terminal, alongside the back
 .\.venv\Scripts\python.exe -m unittest discover -s backend -p "test_*.py" -v
 ```
 
-Tests exercise upload, Georgian matching, missing results, citations, deletion, invalid files and size limits.
+The tests cover uploads, Georgian text matching, missing results, citations, deletion, invalid files and size limits.
 
-## Semantic model and evaluation
+## Evaluation
 
-Run `python backend/download_model.py` explicitly to download the ONNX weights (approximately 118 MB) and tokenizer. The app reads these files locally and never downloads on a query. User text is not sent to Hugging Face. Inputs are truncated at 512 tokens; very long passages may be partly represented. Vectors are computed lazily on the first semantic question.
+`python backend/evaluate.py` compares the two search methods on six handwritten Georgian questions and saves the results to `evaluation.json`.
 
-Run `python backend/evaluate.py` to regenerate `evaluation.json`. On six handcrafted Georgian smoke cases, **both methods get 4/6 expected outcomes**. E5 finds the password-recovery paraphrase that keyword search misses, but returns opening hours for an unanswerable membership-price question. The short registration question is below the initial threshold. These development examples are not a held-out benchmark or proof of overall improvement. The 0.80 threshold is an initial heuristic, configurable with `SEMANTIC_THRESHOLD`, not an answerability classifier.
+**Both methods get 4 of 6 right.** Both miss a short question about registration. Search by meaning finds a rephrased question about password recovery that keyword search misses, but it also returns opening hours for a question the document can't answer. Six examples are too few to say which method is better.
 
-## Optional local generated answers
+The similarity threshold (0.80) is a starting value. You can change it with `SEMANTIC_THRESHOLD`.
 
-Install Ollama from its official distribution and download a suitable local model separately. Set `$env:OLLAMA_MODEL = 'your-installed-model-name'` before starting the server. The AI checkbox then becomes available. Requests go to `http://127.0.0.1:11434/api/generate`. Use a genuinely local model rather than a cloud-backed model if keeping documents on-device is required.
+## Limits and privacy
 
-The adapter requests structured JSON and validates source IDs. A valid citation ID does not prove factual support. Connection failures, invalid citations and malformed output fall back to excerpts with a visible warning. No real generation model has been evaluated in this setup.
+- This is a local prototype. Keep it on localhost and don't expose it to the internet: it has no user accounts.
+- Scanned PDFs (images without text) and encrypted PDFs are rejected. There is no OCR.
+- Limits: 10 MB per upload, 200 PDF pages, 1000 chunks, 10 documents.
+- Documents are kept in memory only. Access ends after one hour, and a restart clears everything.
+- Document text is never sent to a cloud service. The page loads an optional font from Google Fonts.
+- A matching passage doesn't prove that it answers the question, so check the source.
 
-## Development
+## Optional: AI answers with Ollama
 
-GitHub Actions runs the API tests and frontend build. Runtime environments, downloaded models and secrets are excluded by `.gitignore`. See `LEARNING.md` for a Georgian architecture walkthrough.
+Install Ollama and a local model, then set `$env:OLLAMA_MODEL = 'your-model-name'` before starting the server. The AI checkbox becomes available.
 
-References: [E5 model card](https://huggingface.co/intfloat/multilingual-e5-small), [quantized ONNX files](https://huggingface.co/Xenova/multilingual-e5-small/tree/main/onnx) at revision `761b726`, [Ollama generate API](https://docs.ollama.com/api/generate).
+The app checks that every citation points to a real source. If the model fails or returns invalid citations, the app shows the passages and a warning instead. This part is tested with simulated responses, not yet with a real model.
 
-## Development notes
+## References
 
-Developed with AI coding assistance. Evaluation results and known limitations are documented above.
+[E5 model card](https://huggingface.co/intfloat/multilingual-e5-small) · [Quantized ONNX files](https://huggingface.co/Xenova/multilingual-e5-small/tree/main/onnx) (revision `761b726`) · [Ollama generate API](https://docs.ollama.com/api/generate)
+
+Developed with AI coding assistance.
